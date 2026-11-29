@@ -51,6 +51,7 @@ if (firebaseWebReady) {
 const allowedEmails = new Set((process.env.ALLOWED_EMAILS || '').split(',').map((value) => value.trim().toLowerCase()).filter(Boolean));
 const allowedDomains = new Set((process.env.ALLOWED_EMAIL_DOMAINS || '').split(',').map((value) => value.trim().replace(/^@/, '').toLowerCase()).filter(Boolean));
 const hasAllowlist = allowedEmails.size > 0 || allowedDomains.size > 0;
+const allowedFrontendOrigins = new Set((process.env.ALLOWED_FRONTEND_ORIGINS || '').split(',').map((value) => value.trim().replace(/\/$/, '')).filter(Boolean));
 
 const server = express();
 server.disable('x-powered-by');
@@ -262,24 +263,73 @@ server.get('/api/config', (req, res) => res.json({
   batchSize: MAX_BATCH_STUDENTS,
 }));
 server.use('/api', express.json({ limit: '256kb' }));
+server.use('/api', (req, res, next) => {
+  const origin = String(req.get('origin') || '').replace(/\/$/, '');
+  if (origin && allowedFrontendOrigins.has(origin)) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+  }
+  if (req.method === 'OPTIONS') {
+    if (!origin || !allowedFrontendOrigins.has(origin)) return res.sendStatus(403);
+    return res.sendStatus(204);
+  }
+  next();
+});
 server.get('/api/me', requireTeacher, (req, res) => res.json({ email: req.teacher.email }));
+function validateCheckBatch(body) {
+  const totalStudents = body?.totalStudents;
+  if (!Number.isInteger(totalStudents) || totalStudents < 1 || totalStudents > MAX_STUDENTS) throw new Error(`عدد الطلاب يجب ألا يتجاوز ${MAX_STUDENTS}.`);
+  const input = body?.students;
+  if (!Array.isArray(input) || !input.length) throw new Error('لا توجد بيانات طلاب في هذه الدفعة.');
+  if (input.length > MAX_BATCH_STUDENTS || input.length > totalStudents) throw new Error(`حجم الدفعة لا يمكن أن يتجاوز ${MAX_BATCH_STUDENTS} طلاب أو العدد المعلن.`);
+  const students = input.map((student) => {
+    if (!student || typeof student !== 'object' || Array.isArray(student)) throw new Error('بيانات الدفعة غير صالحة.');
+    for (const field of ['name', 'class', 'student_id', 'password']) {
+      if (typeof student[field] !== 'string' || student[field].length > (field === 'password' ? 1024 : 1000)) throw new Error('بيانات الدفعة غير صالحة.');
+    }
+    return { name: student.name, class: student.class, student_id: student.student_id, password: student.password };
+  });
+  return { totalStudents, students };
+}
+
+function incompleteStudentResult(student) {
+  const missing = [];
+  if (!student.student_id.trim()) missing.push('رقم الطالب');
+  if (!student.password.trim()) missing.push('كلمة المرور');
+  return { name: student.name, className: student.class, studentId: student.student_id, status: `بيانات الدخول ناقصة: ${missing.join('، ')}`, chaptersCount: '', totalChapters: TOTAL_CHAPTERS, pct: '', diamonds: '', lastActivity: '', incomplete: true };
+}
+
+server.post('/api/check-json', requireTeacher, async (req, res) => {
+  let batch;
+  try { batch = validateCheckBatch(req.body); }
+  catch (error) { return res.status(400).json({ error: error.message || 'بيانات الدفعة غير صالحة.' }); }
+
+  const results = new Array(batch.students.length);
+  const valid = [];
+  batch.students.forEach((student, index) => {
+    if (!student.student_id.trim() || !student.password.trim()) results[index] = incompleteStudentResult(student);
+    else valid.push({ student, index });
+  });
+
+  let job = { okCount: 0, failCount: 0, elapsedSec: '0.0' };
+  try {
+    if (valid.length) {
+      job = await runJob(valid.map(({ student }) => student), () => {}, () => false);
+      job.rows.forEach((row, index) => { results[valid[index].index] = row; });
+    }
+    return res.json({ total: batch.totalStudents, batchSize: results.length, checked: valid.length, okCount: job.okCount, failCount: job.failCount, incompleteCount: results.filter((row) => row.incomplete).length, elapsedSec: job.elapsedSec, results });
+  } catch {
+    return res.status(500).json({ error: 'تعذر إكمال فحص الدفعة. أعد المحاولة، ولن يتضمن الرد كلمات المرور.' });
+  }
+});
 server.post('/api/check', requireTeacher, async (req, res) => {
   let students;
   try {
-    const totalStudents = req.body?.totalStudents;
-    if (!Number.isInteger(totalStudents) || totalStudents < 1 || totalStudents > MAX_STUDENTS) return res.status(400).json({ error: `عدد الطلاب يجب ألا يتجاوز ${MAX_STUDENTS}.` });
-    const input = req.body?.students;
-    if (!Array.isArray(input) || !input.length) return res.status(400).json({ error: 'لا توجد بيانات طلاب مكتملة في هذه الدفعة.' });
-    if (input.length > MAX_BATCH_STUDENTS) return res.status(400).json({ error: `حجم الدفعة يتجاوز الحد (${MAX_BATCH_STUDENTS} طالبًا).` });
-    students = input.map((student) => {
-      if (!student || typeof student !== 'object' || Array.isArray(student)) throw new Error('بيانات الدفعة غير صالحة.');
-      const fields = ['name', 'class', 'student_id', 'password'];
-      for (const field of fields) {
-        if (typeof student[field] !== 'string' || student[field].length > (field === 'password' ? 1024 : 1000)) throw new Error('بيانات الدفعة غير صالحة.');
-      }
-      if (!student.student_id.trim() || !student.password.trim()) throw new Error('تحتوي الدفعة على بيانات دخول ناقصة.');
-      return { name: student.name, class: student.class, student_id: student.student_id, password: student.password };
-    });
+    const validated = validateCheckBatch(req.body);
+    students = validated.students;
+    if (students.some((student) => !student.student_id.trim() || !student.password.trim())) throw new Error('تحتوي الدفعة على بيانات دخول ناقصة.');
   } catch (error) {
     return res.status(400).json({ error: error.message || 'تعذر التحقق من بيانات الدفعة.' });
   }

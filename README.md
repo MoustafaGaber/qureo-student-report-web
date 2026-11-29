@@ -41,12 +41,30 @@ npm start
 - يرسل التطبيق بيانات الدخول إلى QUREO. يلزم تصريح المدرسة ومراعاة شروط المنصة وسياساتها.
 - دوال Vercel Hobby محدودة بمدة تنفيذ قصوى؛ إذا طال الفحص حتى انتهت المهلة، سيحتفظ المتصفح بالنتائج التي وصلته فقط. لا يمكن ضمان إتمام دفعة الفحص الحالية في طلب واحد.
 
+## ربط واجهة Frontend منفصلة
+
+يوفر الخادم endpoint باسم `POST /api/check-json` يعيد نتائج كل دفعة بصيغة JSON. يجب أن تسجّل الواجهة المنفصلة دخول المعلم عبر Firebase، ثم ترسل Firebase ID token في ترويسة `Authorization: Bearer ...`. يظل endpoint محميًا بقائمة المعلمين المصرح لهم، ولا يقبل إلا نطاقات الواجهة المدرجة حرفيًا في `ALLOWED_FRONTEND_ORIGINS` (قيم مفصولة بفواصل، دون `*`). أضف نطاق الواجهة المنشور إلى هذا المتغير في إعدادات Vercel ثم أعد النشر، وأضفه أيضًا إلى Firebase Authentication → Authorized domains.
+
+أرسل الدفعات بالتتابع وبحد أقصى 6 طلاب في كل طلب. إجمالي الملف المعلن لا يتجاوز 1000 طالب. كلمة المرور مطلوبة للفحص لكنها لا تظهر في الرد أو السجلات. الصف الناقص يرجع بحالة توضح الحقول الناقصة. مثال الطلب:
+
+```json
+{
+  "totalStudents": 2,
+  "students": [
+    { "name": "طالب تجريبي", "class": "1/1", "student_id": "TEST-001", "password": "placeholder" },
+    { "name": "طالبة تجريبية", "class": "1/1", "student_id": "", "password": "" }
+  ]
+}
+```
+
+يرجع الرد `results` بنفس ترتيب الطلاب، مع حقول التقدم المعتادة (`chaptersCount`, `pct`, `diamonds`, `lastActivity`) و`status`، إضافة إلى أعداد `checked`, `okCount`, `failCount`, و`incompleteCount`. يستقبل كل طلب دفعة واحدة فقط؛ يجب على الواجهة المنفصلة جمع نتائج الدفعات بنفسها. يرسل الخادم ترويسة CORS فقط للنطاقات المسموح بها.
+
 ## النشر
 
 ### النشر على Vercel
 
 1. ارفع فرع `vercel-version` إلى مستودع GitHub ثم اربط المستودع في Vercel. تُبنى واجهة Vite إلى `client/dist`، ويحوّل `api/[...path].js` طلبات `/api/*` إلى تطبيق Express الموجود في `app.js`.
-2. أضف Environment Variables من لوحة Vercel: `FIREBASE_PROJECT_ID`, `FIREBASE_SERVICE_ACCOUNT_JSON`, `ALLOWED_EMAILS`, `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID`, `VITE_FIREBASE_APP_ID`, `VITE_FIREBASE_MESSAGING_SENDER_ID`, و`VITE_GOOGLE_PICKER_API_KEY` إذا كنت تستخدم Drive. ضع JSON كاملًا لحساب Firebase Admin داخل المتغير السري `FIREBASE_SERVICE_ACCOUNT_JSON`.
+2. أضف Environment Variables من لوحة Vercel: `FIREBASE_PROJECT_ID`, `FIREBASE_SERVICE_ACCOUNT_JSON`, `ALLOWED_EMAILS`, `ALLOWED_FRONTEND_ORIGINS` عند استخدام واجهة منفصلة، `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID`, `VITE_FIREBASE_APP_ID`, `VITE_FIREBASE_MESSAGING_SENDER_ID`, و`VITE_GOOGLE_PICKER_API_KEY` إذا كنت تستخدم Drive. ضع JSON كاملًا لحساب Firebase Admin داخل المتغير السري `FIREBASE_SERVICE_ACCOUNT_JSON`.
 3. أضف نطاق `*.vercel.app` أو اسم النشر الفعلي إلى Firebase Authentication → Authorized domains. حدّث قيود HTTP referrer لمفتاح Picker عند استخدام Drive.
 4. ابدأ الاختبار بملف وهمي صغير. راجع قيود مدة دوال Vercel وقيود حجم الطلب، ولا ترفع ملف `.env` أو JSON حساب الخدمة إلى GitHub.
 

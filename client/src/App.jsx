@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { getApp, getApps, initializeApp } from 'firebase/app';
-import { getAuth, getRedirectResult, onAuthStateChanged, reauthenticateWithPopup, signInWithRedirect, signOut, GoogleAuthProvider } from 'firebase/auth';
+import { getAuth, getRedirectResult, onAuthStateChanged, reauthenticateWithPopup, signInWithPopup, signInWithRedirect, signOut, GoogleAuthProvider } from 'firebase/auth';
 
 const DRIVE_FILE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
 const MAX_STUDENTS = 1000;
@@ -132,7 +132,11 @@ function App() {
 
   async function login() {
     setAuthError('');
-    try { await signInWithRedirect(auth, new GoogleAuthProvider()); }
+    try {
+      const provider = new GoogleAuthProvider();
+      if (['localhost', '127.0.0.1'].includes(window.location.hostname)) await signInWithPopup(auth, provider);
+      else await signInWithRedirect(auth, provider);
+    }
     catch (error) { setAuthError(getSignInErrorMessage(error)); }
   }
 
@@ -300,7 +304,7 @@ function App() {
 
       {(status.total > 0 || status.running) && <section className="panel progress"><div className="section-title"><div><h2>حالة الفحص</h2><p>{status.running ? 'جارٍ فحص الحسابات…' : status.stopRequested ? 'تم إيقاف الفحص' : 'اكتمل الفحص'}</p></div><b className="percent">{status.total ? Math.round(status.done / status.total * 100) : 0}٪</b></div><progress max="100" value={status.total ? Math.round(status.done / status.total * 100) : 0} /><div className="stats"><div><span>اكتملت نتائجهم</span><b>{status.done} / {status.total}</b></div><div><span>نجح الفحص</span><b className="positive">{status.okCount}</b></div><div><span>تعذر فحص حسابهم</span><b className="negative">{status.failCount - (status.incompleteCount || 0)}</b></div><div><span>بيانات ناقصة</span><b>{status.incompleteCount || 0}</b></div><div><span>المدة</span><b>{status.elapsedSec} ثانية</b></div></div></section>}
 
-      <section className="panel results"><div className="section-title"><div><h2>النتائج</h2><p>تظهر النتائج المكتملة فقط، حتى عند إيقاف الفحص.</p></div><span className="chip">{(status.rows || []).filter(Boolean).length} طالب</span></div><div className="table-scroll"><table><thead><tr><th>#</th><th>الاسم</th><th>الفصل</th><th>رقم الطالب</th><th>الحالة</th><th>الفصول</th><th>النسبة</th><th>الألماس</th><th>آخر نشاط (القاهرة)</th></tr></thead><tbody>{(status.rows || []).filter(Boolean).length ? status.rows.map((row, index) => row && <tr key={`${row.studentId}-${index}`}><td>{index + 1}</td><td>{row.name}</td><td>{row.className}</td><td>{row.studentId}</td><td><span className={`badge ${row.status === 'ok' ? 'ok' : 'fail'}`}>{row.status === 'ok' ? 'ناجح' : row.status}</span></td><td>{row.chaptersCount}</td><td>{row.pct === '' ? '' : `${row.pct}٪`}</td><td>{row.diamonds}</td><td>{row.lastActivity}</td></tr>) : <tr><td className="empty" colSpan="9">لم تكتمل أي نتيجة بعد.</td></tr>}</tbody></table></div></section>
+      <section className="panel results"><div className="section-title"><div><h2>النتائج</h2><p>تظهر النتائج المكتملة فقط، حتى عند إيقاف الفحص.</p></div><span className="chip">{(status.rows || []).filter(Boolean).length} طالب</span></div><div className="table-scroll"><table><thead><tr><th>#</th><th>الاسم</th><th>الفصل</th><th>رقم الطالب</th><th>الحالة</th><th>الفصول</th><th>النسبة</th><th>الألماس</th><th>آخر نشاط (القاهرة)</th></tr></thead><tbody>{(status.rows || []).filter(Boolean).length ? status.rows.map((row, index) => row && <tr key={`${row.studentId}-${index}`}><td>{index + 1}</td><td>{row.name}</td><td>{row.className}</td><td>{row.studentId}</td><td><span className={`badge ${row.status === 'ok' ? 'ok' : 'fail'}`}>{row.status === 'ok' ? 'ok' : row.status}</span></td><td>{row.chaptersCount}</td><td>{row.pct === '' ? '' : `${row.pct}٪`}</td><td>{row.diamonds}</td><td>{row.lastActivity}</td></tr>) : <tr><td className="empty" colSpan="9">لم تكتمل أي نتيجة بعد.</td></tr>}</tbody></table></div></section>
     </>}
     <footer>إعداد: مصطفى جابر حسين · مدرسة الترامسة التجارية · محافظة قنا</footer>
   </main>;
