@@ -7,7 +7,7 @@
 1. أنشئ مشروع Firebase واختر خطة **Spark** المجانية. تتيح تسجيل Google دون إضافة وسيلة دفع.
 2. من Firebase Console فعّل **Authentication → Google**، ثم أضف النطاق المحلي أو نطاق الاستضافة ضمن Authorized domains.
 3. أنشئ Web App في Firebase وانسخ قيم `apiKey` و`authDomain` و`projectId` و`appId`.
-4. انسخ `.env.example` إلى `.env` وضع القيم، ثم أضف بريد المعلم المسموح في `ALLOWED_EMAILS`، أو نطاق المدرسة في `ALLOWED_EMAIL_DOMAINS`. اترك القائمة فارغة إلى أن تحدد الحسابات المصرح بها؛ عندها سيرفض الخادم تشغيل الفحص.
+4. انسخ `.env.example` إلى `.env` وضع قيم Firebase. بعد تسجيل الدخول بحساب Google موثّق، يستطيع المستخدم استخدام التطبيق مباشرة؛ لا توجد قائمة سماح للبريد.
 5. من **Project settings → Service accounts** أنشئ مفتاح Firebase Admin الخاص بالخادم، واحفظ ملف JSON محليًا باسم `secrets/firebase-service-account.json`. هذا المفتاح سري وله صلاحيات إدارية؛ لا ترسله في المحادثة ولا ترفعه إلى Git. المجلد `secrets/` مستثنى من Git. لا يلزم إضافة بطاقة دفع لإنشاء مفتاح الخدمة.
 
 هذا الفرع مخصص لتجربة Vercel. خطة Hobby مجانية وفق شروط Vercel ومخصصة للمشاريع الشخصية أو غير التجارية؛ راجع الشروط الحالية قبل استخدامه في نطاق المدرسة.
@@ -20,7 +20,7 @@ npm run build
 npm start
 ```
 
-افتح `http://127.0.0.1:3456`. يلزم إعداد Firebase في `.env`، وملف اعتماد Admin في المسار المحدد، وتسجيل الحسابات المصرح بها قبل استخدام الفحص. لا ترفع `.env` أو ملف اعتماد Admin إلى Git.
+افتح `http://127.0.0.1:3456`. يلزم إعداد Firebase في `.env` وملف اعتماد Admin في المسار المحدد قبل استخدام الفحص. يستطيع أي مستخدم يملك حساب Google موثّق الدخول مباشرة. لا ترفع `.env` أو ملف اعتماد Admin إلى Git.
 
 ## اختيار ملف من Google Drive
 
@@ -43,7 +43,7 @@ npm start
 
 ## ربط واجهة Frontend منفصلة
 
-يوفر الخادم endpoint باسم `POST /api/check-json` يعيد نتائج كل دفعة بصيغة JSON. يجب أن تسجّل الواجهة المنفصلة دخول المعلم عبر Firebase، ثم ترسل Firebase ID token في ترويسة `Authorization: Bearer ...`. يظل endpoint محميًا بقائمة المعلمين المصرح لهم، ولا يقبل إلا نطاقات الواجهة المدرجة حرفيًا في `ALLOWED_FRONTEND_ORIGINS` (قيم مفصولة بفواصل، دون `*`). أضف نطاق الواجهة المنشور إلى هذا المتغير في إعدادات Vercel ثم أعد النشر، وأضفه أيضًا إلى Firebase Authentication → Authorized domains.
+يوفر الخادم endpoint باسم `POST /api/check-json` يعيد نتائج كل دفعة بصيغة JSON. يجب أن تسجّل الواجهة المنفصلة الدخول عبر Google باستخدام Firebase، ثم ترسل Firebase ID token في ترويسة `Authorization: Bearer ...`. يقبل الخادم أي حساب Google موثّق، ولا يقبل إلا نطاقات الواجهة المدرجة حرفيًا في `ALLOWED_FRONTEND_ORIGINS` (قيم مفصولة بفواصل، دون `*`). أضف نطاق الواجهة المنشور إلى هذا المتغير في إعدادات Vercel ثم أعد النشر، وأضفه أيضًا إلى Firebase Authentication → Authorized domains.
 
 أرسل الدفعات بالتتابع وبحد أقصى 6 طلاب في كل طلب. إجمالي الملف المعلن لا يتجاوز 1000 طالب. كلمة المرور مطلوبة للفحص لكنها لا تظهر في الرد أو السجلات. الصف الناقص يرجع بحالة توضح الحقول الناقصة. مثال الطلب:
 
@@ -64,7 +64,7 @@ npm start
 ### النشر على Vercel
 
 1. ارفع فرع `vercel-version` إلى مستودع GitHub ثم اربط المستودع في Vercel. تُبنى واجهة Vite إلى `client/dist`، ويحوّل `api/[...path].js` طلبات `/api/*` إلى تطبيق Express الموجود في `app.js`.
-2. أضف Environment Variables من لوحة Vercel: `FIREBASE_PROJECT_ID`, `FIREBASE_SERVICE_ACCOUNT_JSON`, `ALLOWED_EMAILS`, `ALLOWED_FRONTEND_ORIGINS` عند استخدام واجهة منفصلة، `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID`, `VITE_FIREBASE_APP_ID`, `VITE_FIREBASE_MESSAGING_SENDER_ID`, و`VITE_GOOGLE_PICKER_API_KEY` إذا كنت تستخدم Drive. ضع JSON كاملًا لحساب Firebase Admin داخل المتغير السري `FIREBASE_SERVICE_ACCOUNT_JSON`.
+2. أضف Environment Variables من لوحة Vercel: `FIREBASE_PROJECT_ID`, `FIREBASE_SERVICE_ACCOUNT_JSON`, `ALLOWED_FRONTEND_ORIGINS` عند استخدام واجهة منفصلة، `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID`, `VITE_FIREBASE_APP_ID`, `VITE_FIREBASE_MESSAGING_SENDER_ID`, و`VITE_GOOGLE_PICKER_API_KEY` إذا كنت تستخدم Drive. ضع JSON كاملًا لحساب Firebase Admin داخل المتغير السري `FIREBASE_SERVICE_ACCOUNT_JSON`.
 3. أضف نطاق `*.vercel.app` أو اسم النشر الفعلي إلى Firebase Authentication → Authorized domains. حدّث قيود HTTP referrer لمفتاح Picker عند استخدام Drive.
 4. ابدأ الاختبار بملف وهمي صغير. راجع قيود مدة دوال Vercel وقيود حجم الطلب، ولا ترفع ملف `.env` أو JSON حساب الخدمة إلى GitHub.
 

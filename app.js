@@ -48,9 +48,6 @@ if (firebaseWebReady) {
   }
 }
 
-const allowedEmails = new Set((process.env.ALLOWED_EMAILS || '').split(',').map((value) => value.trim().toLowerCase()).filter(Boolean));
-const allowedDomains = new Set((process.env.ALLOWED_EMAIL_DOMAINS || '').split(',').map((value) => value.trim().replace(/^@/, '').toLowerCase()).filter(Boolean));
-const hasAllowlist = allowedEmails.size > 0 || allowedDomains.size > 0;
 const allowedFrontendOrigins = new Set((process.env.ALLOWED_FRONTEND_ORIGINS || '').split(',').map((value) => value.trim().replace(/\/$/, '')).filter(Boolean));
 
 const server = express();
@@ -231,20 +228,14 @@ async function runJob(students, onProgress, shouldStop) {
   return { rows: rows.filter(Boolean), total: students.length, done, okCount, failCount, stopped: shouldStop(), elapsedSec: ((Date.now() - started) / 1000).toFixed(1) };
 }
 
-function isEmailAllowed(email) {
-  const normalized = String(email || '').trim().toLowerCase();
-  const domain = normalized.split('@')[1] || '';
-  return hasAllowlist && (allowedEmails.has(normalized) || allowedDomains.has(domain));
-}
-
 async function requireTeacher(req, res, next) {
-  if (!firebaseAuth || !hasAllowlist) return res.status(503).json({ error: 'تسجيل الدخول غير مهيأ بعد. يلزم إعداد Firebase واعتماد الخادم وقائمة حسابات المعلمين.' });
+  if (!firebaseAuth) return res.status(503).json({ error: 'تسجيل الدخول غير مهيأ بعد. يلزم إعداد Firebase واعتماد الخادم.' });
   const authorization = req.get('authorization') || '';
   const match = authorization.match(/^Bearer\s+(.+)$/i);
   if (!match) return res.status(401).json({ error: 'سجّل الدخول بحساب Google للمتابعة.' });
   try {
     const decoded = await firebaseAuth.verifyIdToken(match[1]);
-    if (!decoded.email_verified || !isEmailAllowed(decoded.email)) return res.status(403).json({ error: 'هذا الحساب غير مصرح له باستخدام التطبيق.' });
+    if (!decoded.email_verified || decoded.firebase?.sign_in_provider !== 'google.com') return res.status(403).json({ error: 'يجب تسجيل الدخول بحساب Google موثّق لاستخدام التطبيق.' });
     req.teacher = { uid: decoded.uid, email: decoded.email };
     next();
   } catch {
@@ -255,7 +246,7 @@ async function requireTeacher(req, res, next) {
 server.get('/api/health', (req, res) => res.json({ ok: true }));
 server.get('/api/config', (req, res) => res.json({
   firebase: firebaseWebConfig,
-  authReady: Boolean(firebaseAuth) && hasAllowlist,
+  authReady: Boolean(firebaseAuth),
   drivePickerApiKey: process.env.VITE_GOOGLE_PICKER_API_KEY || '',
   drivePickerReady: Boolean(process.env.VITE_GOOGLE_PICKER_API_KEY && firebaseWebConfig.messagingSenderId),
   maxFileBytes: process.env.VERCEL ? 4 * 1024 * 1024 : MAX_FILE_BYTES,
