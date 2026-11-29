@@ -15,7 +15,9 @@ const CHAPTERS_PATH = '/api/study/students/sections/5/chapters';
 const TOTAL_CHAPTERS = 42;
 const CONCURRENCY = 6;
 const MAX_FILE_BYTES = 8 * 1024 * 1024;
-const MAX_STUDENTS = 500;
+const MAX_STUDENTS = 1000;
+// Keep each serverless invocation comfortably below Vercel's 300 second limit.
+const MAX_BATCH_STUDENTS = 6;
 const CLIENT_DIST = path.join(__dirname, 'client', 'dist');
 
 const firebaseWebConfig = {
@@ -122,8 +124,6 @@ function parseStudents(buffer, fileName) {
   }
   if (!rows.length) throw new Error('الملف فارغ أو لا يحتوي على صفوف طلاب.');
   if (rows.length > MAX_STUDENTS) throw new Error(`عدد الطلاب يتجاوز الحد المسموح (${MAX_STUDENTS}).`);
-  const missing = rows.findIndex((r) => !r.student_id || !r.password);
-  if (missing >= 0) throw new Error(`بيانات الطالب في الصف ${missing + 2} ناقصة: يلزم رقم الطالب وكلمة المرور.`);
   return rows;
 }
 
@@ -223,7 +223,7 @@ async function runJob(students, onProgress, shouldStop) {
       const i = next++, s = students[i], result = await checkStudent(s);
       rows[i] = { name: s.name, className: s.class, studentId: s.student_id, status: result.status, diagnostic: result.diagnostic || '', chaptersCount: result.chaptersCount, totalChapters: TOTAL_CHAPTERS, pct: result.chaptersCount === '' ? '' : Math.round(result.chaptersCount / TOTAL_CHAPTERS * 100), diamonds: result.diamonds, lastActivity: result.lastActivity };
       done++; if (result.status === 'ok') okCount++; else failCount++;
-      onProgress({ row: rows[i], total: students.length, done, okCount, failCount, elapsedSec: ((Date.now() - started) / 1000).toFixed(1) });
+      onProgress({ row: rows[i], index: i, total: students.length, done, okCount, failCount, elapsedSec: ((Date.now() - started) / 1000).toFixed(1) });
     }
   }
   await Promise.all(Array.from({ length: Math.min(CONCURRENCY, students.length) }, worker));
@@ -258,20 +258,30 @@ server.get('/api/config', (req, res) => res.json({
   drivePickerApiKey: process.env.VITE_GOOGLE_PICKER_API_KEY || '',
   drivePickerReady: Boolean(process.env.VITE_GOOGLE_PICKER_API_KEY && firebaseWebConfig.messagingSenderId),
   maxFileBytes: process.env.VERCEL ? 4 * 1024 * 1024 : MAX_FILE_BYTES,
+  maxStudents: MAX_STUDENTS,
+  batchSize: MAX_BATCH_STUDENTS,
 }));
-server.use('/api', express.json({ limit: '16kb' }));
+server.use('/api', express.json({ limit: '256kb' }));
 server.get('/api/me', requireTeacher, (req, res) => res.json({ email: req.teacher.email }));
-server.post('/api/check', requireTeacher, express.raw({ type: 'application/octet-stream', limit: MAX_FILE_BYTES }), async (req, res) => {
-  const filename = path.basename(String(req.query.name || ''));
+server.post('/api/check', requireTeacher, async (req, res) => {
   let students;
   try {
-    const buffer = req.body;
-    if (!Buffer.isBuffer(buffer) || !buffer.length) return res.status(400).json({ error: 'الملف فارغ.' });
-    const maxFileBytes = process.env.VERCEL ? 4 * 1024 * 1024 : MAX_FILE_BYTES;
-    if (buffer.length > maxFileBytes) return res.status(413).json({ error: process.env.VERCEL ? 'على نسخة Vercel المجانية، الحد العملي للملف 4 ميجابايت بسبب حد طلبات المنصة.' : 'حجم الملف يتجاوز الحد الأقصى (8 ميجابايت).' });
-    students = parseStudents(buffer, filename);
+    const totalStudents = req.body?.totalStudents;
+    if (!Number.isInteger(totalStudents) || totalStudents < 1 || totalStudents > MAX_STUDENTS) return res.status(400).json({ error: `عدد الطلاب يجب ألا يتجاوز ${MAX_STUDENTS}.` });
+    const input = req.body?.students;
+    if (!Array.isArray(input) || !input.length) return res.status(400).json({ error: 'لا توجد بيانات طلاب مكتملة في هذه الدفعة.' });
+    if (input.length > MAX_BATCH_STUDENTS) return res.status(400).json({ error: `حجم الدفعة يتجاوز الحد (${MAX_BATCH_STUDENTS} طالبًا).` });
+    students = input.map((student) => {
+      if (!student || typeof student !== 'object' || Array.isArray(student)) throw new Error('بيانات الدفعة غير صالحة.');
+      const fields = ['name', 'class', 'student_id', 'password'];
+      for (const field of fields) {
+        if (typeof student[field] !== 'string' || student[field].length > (field === 'password' ? 1024 : 1000)) throw new Error('بيانات الدفعة غير صالحة.');
+      }
+      if (!student.student_id.trim() || !student.password.trim()) throw new Error('تحتوي الدفعة على بيانات دخول ناقصة.');
+      return { name: student.name, class: student.class, student_id: student.student_id, password: student.password };
+    });
   } catch (error) {
-    return res.status(400).json({ error: error.message || 'تعذر التحقق من الملف.' });
+    return res.status(400).json({ error: error.message || 'تعذر التحقق من بيانات الدفعة.' });
   }
   res.status(200);
   res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
