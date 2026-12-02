@@ -220,16 +220,24 @@ function App() {
       const validRows = status.rows.filter(Boolean), wb = XLSX.utils.book_new();
       wb.Workbook = { Views: [{ RTL: true }] };
       const data = [['الاسم', 'الفصل', 'رقم الطالب', 'الحالة', 'الفصول', 'من 42', 'النسبة %', 'الألماس', 'آخر نشاط']];
-      const buckets = [0, 0, 0, 0, 0]; let failed = 0, incomplete = 0;
+      const buckets = [0, 0, 0, 0]; let successful = 0, failed = 0, incomplete = 0;
       for (const row of validRows) {
         data.push([row.name, row.className, row.studentId, row.status, row.chaptersCount === '' ? '' : Number(row.chaptersCount), row.totalChapters, row.pct === '' ? '' : Number(row.pct), row.diamonds === '' ? '' : Number(row.diamonds), row.lastActivity]);
         if (row.incomplete) incomplete++;
         else if (row.status !== 'ok' || row.chaptersCount === '') failed++;
-        else { const n = Number(row.chaptersCount); buckets[n === 0 ? 0 : n <= 10 ? 1 : n <= 17 ? 2 : n <= 41 ? 3 : 4]++; }
+        else {
+          const n = Number(row.chaptersCount);
+          successful++;
+          if (n === 0) buckets[0]++;
+          if (n >= 1 && n <= 16) buckets[1]++;
+          if (n >= 17 && n <= 42) buckets[2]++;
+          if (n === 42) buckets[3]++;
+        }
       }
       const ws = XLSX.utils.aoa_to_sheet(data); ws['!views'] = [{ rightToLeft: true }]; ws['!cols'] = [32, 24, 15, 24, 10, 10, 11, 10, 18].map((wch) => ({ wch })); XLSX.utils.book_append_sheet(wb, ws, 'بيانات الطلاب');
-      const total = buckets.reduce((a, b) => a + b, 0), pct = (n) => total ? Math.round(n / total * 1000) / 10 : 0;
-      const summary = [['الفئة / مستوى الإنجاز', 'عدد الطلاب', 'النسبة من المفحوصين %'], ['لم ينجزوا أي فصل (0 فصل)', buckets[0], pct(buckets[0])], ['أنجزوا من 1 إلى 10 فصول', buckets[1], pct(buckets[1])], ['أنجزوا من 11 إلى 17 فصلًا', buckets[2], pct(buckets[2])], ['أنجزوا من 18 إلى 41 فصلًا', buckets[3], pct(buckets[3])], ['أتموا المنهج كاملًا (42 فصلًا)', buckets[4], pct(buckets[4])], ['إجمالي الطلاب المفحوصين بنجاح', total, total ? 100 : 0]];
+      const pct = (n) => successful ? Math.round(n / successful * 1000) / 10 : 0;
+      const registered = successful - buckets[0];
+      const summary = [['الفئة / مستوى الإنجاز', 'عدد الطلاب', 'النسبة من المفحوصين بنجاح %'], ['لم ينجزوا أي فصل (0 فصل)', buckets[0], pct(buckets[0])], ['المسجلون في المنصة', registered, pct(registered)], ['أنجزوا من 1 إلى 16 فصلًا', buckets[1], pct(buckets[1])], ['أنجزوا من 17 إلى 42 فصلًا', buckets[2], pct(buckets[2])], ['أتموا المنهج في الترم الأول (42 فصلًا)', buckets[3], pct(buckets[3])], ['إجمالي الطلاب المفحوصين بنجاح', successful, successful ? 100 : 0]];
       if (failed) summary.push(['تعذر فحص حساباتهم', failed, '']);
       if (incomplete) summary.push(['بيانات الدخول ناقصة', incomplete, '']);
       if (failed || incomplete) summary.push(['إجمالي صفوف الطلاب بالملف', validRows.length, '']);
