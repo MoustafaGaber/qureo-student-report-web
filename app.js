@@ -11,7 +11,8 @@ const HOST = process.env.HOST || (process.env.NODE_ENV === 'production' ? '0.0.0
 const PORT = Number(process.env.PORT || 3456);
 const PORTAL = 'https://me-portal.qureo.education';
 const APP = 'https://me-tp.qureo.education';
-const CHAPTERS_PATH = '/api/study/students/sections/5/chapters';
+const DEFAULT_SECTION_ID = '5';
+const SECTION_ID_BY_COURSE = { javascript_ar: '5', javascript_en: '2' };
 const TOTAL_CHAPTERS = 42;
 const CONCURRENCY = 6;
 const MAX_FILE_BYTES = 8 * 1024 * 1024;
@@ -196,7 +197,16 @@ async function checkStudent(student) {
     const login = await fetchWithCookies(jar, `${PORTAL}/oauth2/password-login`, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/plain, */*', Referer: `${PORTAL}/login?referer=${encodeURIComponent(PORTAL + '/')}`, Origin: PORTAL }, body: JSON.stringify({ student_id: student.student_id.trim(), password: student.password.trim() }) });
     if (login.status < 200 || login.status >= 300) return { status: `تعذر تسجيل الدخول (${login.status})`, diagnostic: safeQureoErrorMessage(login, student), chaptersCount: '', diamonds: '', lastActivity: '' };
     await fetchWithCookies(jar, `${PORTAL}/`).catch(() => {}); await fetchWithCookies(jar, `${APP}/`).catch(() => {});
-    const res = await fetchWithCookies(jar, `${APP}${CHAPTERS_PATH}`, { headers: { Accept: 'application/json, text/plain, */*', Referer: `${APP}/` } });
+    let sectionId = DEFAULT_SECTION_ID;
+    const profile = await fetchWithCookies(jar, `${APP}/api/study/students/me`, { headers: { Accept: 'application/json, text/plain, */*', Referer: `${APP}/` } });
+    if (profile.status >= 200 && profile.status < 300) {
+      try {
+        const profileData = JSON.parse(profile.text);
+        sectionId = SECTION_ID_BY_COURSE[profileData.course_code] || DEFAULT_SECTION_ID;
+      } catch { /* Keep the existing default section if QUREO omits profile JSON. */ }
+    }
+    const chaptersPath = `/api/study/students/sections/${sectionId}/chapters`;
+    const res = await fetchWithCookies(jar, `${APP}${chaptersPath}`, { headers: { Accept: 'application/json, text/plain, */*', Referer: `${APP}/` } });
     const chaptersContentType = String(res.headers?.['content-type'] || '');
     if (res.status === 403 && /The request could not be satisfied/i.test(res.text)) {
       return { status: 'حظر CloudFront طلب QUREO (403)', diagnostic: 'رفضت بوابة QUREO الطلب القادم من الخادم. يلزم التواصل مع دعم QUREO أو استخدام واجهة تكامل رسمية.', chaptersCount: '', diamonds: '', lastActivity: '' };
